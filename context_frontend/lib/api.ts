@@ -5,8 +5,19 @@ import type {
   Source,
 } from "./types";
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+const DEFAULT_API_BASE_URL =
+  "https://context-aware-retrieval-augmented.onrender.com";
+const configuredApiBaseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+export const API_BASE_URL = (
+  configuredApiBaseUrl || DEFAULT_API_BASE_URL
+).replace(/\/+$/, "");
+
+if (
+  process.env.NODE_ENV === "production" &&
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(API_BASE_URL)
+) {
+  throw new Error("NEXT_PUBLIC_API_URL must not target localhost in production.");
+}
 const DEFAULT_TIMEOUT_MS = 30000;
 const uploadKeys = new WeakMap<File, string>();
 

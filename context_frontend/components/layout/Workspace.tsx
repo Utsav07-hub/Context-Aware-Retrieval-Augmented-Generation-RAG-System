@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Menu, MessageSquare, X } from "lucide-react";
 import type { Source, SourceFilter } from "@/lib/types";
-import { getSources, healthCheck } from "@/lib/api";
+import { API_BASE_URL, getSources, healthCheck } from "@/lib/api";
 import { Sidebar } from "./Sidebar";
 import { SourcePanel } from "@/components/sources/SourcePanel";
 import { ChatPanel } from "@/components/chat/ChatPanel";
@@ -78,7 +78,7 @@ export function Workspace() {
         <div className="flex shrink-0 items-center gap-2 border-b border-danger/25 bg-danger/10 px-4 py-2 text-xs text-danger">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           Couldn&apos;t connect to the RAG backend. Make sure the FastAPI
-          server is running at http://127.0.0.1:8000.
+          server is running at {API_BASE_URL}.
         </div>
       )}
 

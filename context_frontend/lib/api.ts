@@ -7,6 +7,8 @@ import type {
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+const DEFAULT_TIMEOUT_MS = 30000;
+const uploadKeys = new WeakMap<File, string>();
 
 export class ApiError extends Error {
   status?: number;
@@ -21,16 +23,26 @@ export class ApiError extends Error {
  * Wraps fetch so that network failures (backend not running) and non-2xx
  * responses both surface as a friendly ApiError instead of a raw stack trace.
  */
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs: number | null = DEFAULT_TIMEOUT_MS): Promise<T> {
   let res: Response;
+  const controller = new AbortController();
+  const timeout = timeoutMs === null ? undefined : setTimeout(() => controller.abort(), timeoutMs);
+  const abortFromCaller = () => controller.abort(init?.signal?.reason);
+  init?.signal?.addEventListener("abort", abortFromCaller, { once: true });
   try {
-    res = await fetch(`${API_BASE_URL}${path}`, init);
-  } catch {
+    res = await fetch(`${API_BASE_URL}${path}`, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new ApiError("The RAG backend took too long to respond. It may be waking up; please try again.");
+    }
     throw new ApiError(
       "Couldn't connect to the RAG backend. Make sure the FastAPI server is running at " +
         API_BASE_URL +
         "."
     );
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+    init?.signal?.removeEventListener("abort", abortFromCaller);
   }
 
   if (!res.ok) {
@@ -62,16 +74,22 @@ export function addYouTubeSource(url: string): Promise<Source> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url }),
-  });
+  }, null);
 }
 
 export function uploadSource(file: File): Promise<Source> {
   const formData = new FormData();
   formData.append("file", file);
+  let idempotencyKey = uploadKeys.get(file);
+  if (!idempotencyKey) {
+    idempotencyKey = crypto.randomUUID();
+    uploadKeys.set(file, idempotencyKey);
+  }
   return request<Source>("/api/sources/upload", {
     method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
     body: formData,
-  });
+  }, null);
 }
 
 export function askQuestion(

@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 # import traceback
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File, Header
 
 from api.schemas.sources import (
     SourceResponse,
@@ -47,7 +47,10 @@ def add_youtube_source(request: YouTubeSourceRequest):
 
 
 @router.post("/upload", response_model=SourceResponse)
-async def upload_source(file: UploadFile = File(...)):
+async def upload_source(
+    file: UploadFile = File(...),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
     filename = Path(file.filename or "").name
     extension = Path(filename).suffix.lower()
 
@@ -74,6 +77,7 @@ async def upload_source(file: UploadFile = File(...)):
         result = pipeline.index_file(
             temp_path,
             original_filename=filename,
+            idempotency_key=idempotency_key,
         )
 
         return SourceResponse(
@@ -100,6 +104,7 @@ async def upload_source(file: UploadFile = File(...)):
         ) from exc
 
     finally:
+        await file.close()
         if temp_path and temp_path.exists():
             temp_path.unlink()
             

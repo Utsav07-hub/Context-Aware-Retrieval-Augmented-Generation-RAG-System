@@ -93,7 +93,7 @@ def test_prompt_integration_keeps_question_context_and_grounding():
 
     assert "What is RAG?" in rendered
     assert "RAG context" in rendered
-    assert "Use only the supplied lecture context" in rendered
+    assert "Use only the supplied source context" in rendered
     assert "Do not invent information" in rendered
     assert "not supported by the context" in rendered
 
@@ -134,6 +134,30 @@ def test_generation_pipeline_returns_answer_and_sources():
         llm.prompts[0]
     )
     assert "Timestamp: 02:00 - 02:15" in llm.prompts[0]
+
+
+def test_generation_pipeline_formats_pdf_context_and_citation():
+    document = Document(
+        page_content="The report identifies three major risks.",
+        metadata={
+            "source_id": "pdf-source",
+            "source_type": "pdf",
+            "file_name": "risk-report.pdf",
+            "page": 2,
+            "chunk_id": "pdf-source:0",
+        },
+    )
+    llm = FakeLLM("The report identifies three major risks.")
+    pipeline = GenerationPipeline(llm=llm)
+
+    result = pipeline.generate("What are the risks?", [document])
+
+    assert result["answer"] == "The report identifies three major risks."
+    assert result["sources"][0]["source"] == "risk-report.pdf"
+    assert "Document: risk-report.pdf" in llm.prompts[0]
+    assert "Page: 2" in llm.prompts[0]
+    assert "The report identifies three major risks." in llm.prompts[0]
+    assert "Video ID: unknown" not in llm.prompts[0]
 
 
 @pytest.mark.skipif(

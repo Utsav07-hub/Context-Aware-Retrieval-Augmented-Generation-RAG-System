@@ -57,6 +57,6 @@ class GenerationPipeline:
             "video_title": metadata.get("video_title"),
             "start_time": metadata.get("start_time"),
             "end_time": metadata.get("end_time"),
-            "source": metadata.get("source"),
+            "source": metadata.get("source") or metadata.get("file_name"),
             "chunk_id": metadata.get("chunk_id"),
         }

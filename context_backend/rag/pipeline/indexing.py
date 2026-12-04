@@ -1,7 +1,8 @@
 """Index YouTube transcripts and uploaded files into the vector store."""
 
 from pathlib import Path
-from uuid import uuid4
+from hashlib import sha256
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from rag.chunking.chunker import TranscriptChunker
 from rag.config import settings
@@ -89,6 +90,7 @@ class IndexingPipeline:
         file_path: str | Path,
         source_type: str | None = None,
         original_filename: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict:
         path = Path(file_path)
 
@@ -110,7 +112,17 @@ class IndexingPipeline:
                 "Supported types: .pdf, .docx, .txt, .md"
             )
 
-        source_id = str(uuid4())
+        if idempotency_key:
+            digest = sha256()
+            with path.open("rb") as source_file:
+                for block in iter(lambda: source_file.read(1024 * 1024), b""):
+                    digest.update(block)
+            source_id = str(uuid5(
+                NAMESPACE_URL,
+                f"rag-upload:{idempotency_key}:{digest.hexdigest()}",
+            ))
+        else:
+            source_id = str(uuid4())
 
         loader = loader_map[extension]
 
@@ -187,7 +199,9 @@ class IndexingPipeline:
             for chunk in split_documents:
                 chunk.metadata.update(metadata)
                 chunk.metadata["source_id"] = source_id
-
+                chunk.metadata["chunk_position"] = len(chunks)
+                # Namespacing by source and global chunk order makes page
+                # boundaries explicit while preserving deterministic retries.
                 chunk.metadata["chunk_id"] = f"{source_id}:{len(chunks)}"
 
                 chunks.append(chunk)

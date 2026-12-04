@@ -1,10 +1,14 @@
 import re
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from langchain_core.documents import Document
 
 from rag.chunking.chunker import TranscriptChunker
+from rag.embeddings import embedder
 from rag.embeddings.embedder import EmbeddingModel
 from rag.generation.context_builder import ContextBuilder
 from rag.generation.prompt import RAGPrompt
@@ -159,6 +163,25 @@ def test_transcript_loader_uses_transcript_api_without_network(monkeypatch):
     assert result["snippets"][0]["text"] == "RAG"
 
 
+def test_chroma_store_defaults_to_configured_path(monkeypatch):
+    configured_path = "/configured/chroma"
+    chroma = Mock()
+    monkeypatch.setattr(
+        "rag.vectorstore.chroma_store.settings",
+        SimpleNamespace(chroma_path=configured_path),
+    )
+    monkeypatch.setattr("rag.vectorstore.chroma_store.Chroma", chroma)
+    embeddings = FakeEmbeddings()
+
+    ChromaVectorStore(embedding_function=embeddings)
+
+    chroma.assert_called_once_with(
+        collection_name="youtube_transcripts",
+        embedding_function=embeddings,
+        persist_directory=configured_path,
+    )
+
+
 def test_transcript_cleaning_preserves_timestamps_and_meaning():
     cleaner = TranscriptCleaner()
     cleaned = cleaner.clean(
@@ -205,6 +228,13 @@ def test_chunker_preserves_source_metadata_and_handles_empty_text():
     assert all(chunk.metadata["chunk_id"].startswith("video42:") for chunk in chunks)
 
 
+@pytest.fixture(autouse=True)
+def clear_embedding_model_cache():
+    embedder._clear_embedding_model_cache()
+    yield
+    embedder._clear_embedding_model_cache()
+
+
 def test_embedding_model_wraps_consistent_huggingface_model(monkeypatch):
     fake_model = Mock()
     factory = Mock(return_value=fake_model)
@@ -212,8 +242,52 @@ def test_embedding_model_wraps_consistent_huggingface_model(monkeypatch):
 
     model = EmbeddingModel(model_name="local-test-model")
 
-    factory.assert_called_once_with(model_name="local-test-model")
+    factory.assert_called_once_with(
+        model_name="local-test-model",
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True},
+    )
     assert model.get_model() is fake_model
+
+
+def test_embedding_model_single_flight_per_name(monkeypatch):
+    fake_model = Mock()
+    barrier = Barrier(8)
+    factory = Mock(return_value=fake_model)
+    monkeypatch.setattr(embedder, "HuggingFaceEmbeddings", factory)
+
+    def create():
+        barrier.wait()
+        return EmbeddingModel("same-model").get_model()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        models = list(pool.map(lambda _: create(), range(8)))
+
+    factory.assert_called_once()
+    assert all(model is fake_model for model in models)
+
+
+def test_embedding_model_loads_once_per_name_and_retries_failures(monkeypatch):
+    retry_model = Mock()
+    another_model = Mock()
+    factory = Mock(
+        side_effect=[RuntimeError("transient"), retry_model, another_model]
+    )
+    monkeypatch.setattr(embedder, "HuggingFaceEmbeddings", factory)
+
+    with pytest.raises(RuntimeError, match="transient"):
+        EmbeddingModel("retry-model")
+    first = EmbeddingModel("retry-model").get_model()
+    second = EmbeddingModel("retry-model").get_model()
+
+    assert first is second is retry_model
+    assert factory.call_count == 2
+
+    third = EmbeddingModel("another-model").get_model()
+    fourth = EmbeddingModel("another-model").get_model()
+
+    assert third is fourth is another_model
+    assert factory.call_count == 3
 
 
 def test_fake_embeddings_return_numerical_vectors_and_handle_empty_input():
@@ -260,6 +334,23 @@ def test_duplicate_chroma_indexing_uses_stable_chunk_ids(tmp_path):
     store.add_documents(docs())
 
     assert store.vectorstore._collection.count() == 3
+
+
+def test_fallback_chunk_ids_include_page_and_position(tmp_path):
+    store = ChromaVectorStore(
+        embedding_function=FakeEmbeddings(),
+        persist_directory=str(tmp_path),
+        collection_name="page_fallback_ids",
+    )
+    page_docs = [
+        Document("Repeated page text", metadata={"source_id": "upload", "page": 1, "start": 0}),
+        Document("Repeated page text", metadata={"source_id": "upload", "page": 2, "start": 0}),
+    ]
+
+    ids = store.add_documents(page_docs)
+
+    assert len(set(ids)) == 2
+    assert store.vectorstore._collection.count() == 2
 
 
 def test_basic_and_mmr_retrieval_modes(tmp_path):
@@ -399,7 +490,7 @@ def test_prompt_template_inserts_context_question_and_instructions():
 
     assert "RAG info" in rendered
     assert "What is RAG?" in rendered
-    assert "Use only the supplied lecture context" in rendered
+    assert "Use only the supplied source context" in rendered
     assert "Do not invent information" in rendered
     assert "timestamp" in rendered.lower()
 

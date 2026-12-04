@@ -15,30 +15,34 @@ class ContextBuilder:
 
             metadata = document.metadata
 
-            video_id = metadata.get(
-                "video_id",
-                "unknown"
-            )
-
-            start_time = metadata.get(
-                "start_time",
-                0
-            )
-
-            end_time = metadata.get(
-                "end_time",
-                0
-            )
-
             text = document.page_content.strip()
+            document_types = {"pdf", "docx", "txt", "md", "markdown"}
+            is_document = (
+                metadata.get("source_type") in document_types
+                or metadata.get("file_name")
+                or metadata.get("page") is not None
+            )
+
+            if metadata.get("video_id") or not is_document:
+                video_id = metadata.get("video_id", "unknown")
+                start_time = metadata.get("start_time", 0)
+                end_time = metadata.get("end_time", 0)
+                location = (
+                    f"Video ID: {video_id}\n"
+                    f"Timestamp: {self.format_time(start_time)}"
+                    f" - {self.format_time(end_time)}\n"
+                )
+            else:
+                file_name = metadata.get("file_name") or metadata.get(
+                    "source", "unknown"
+                )
+                location = f"Document: {file_name}\n"
+                if metadata.get("page") is not None:
+                    location += f"Page: {metadata['page']}\n"
 
             context = (
                 f"[SOURCE {index}]\n"
-                f"Video ID: {video_id}\n"
-                f"Timestamp: "
-                f"{self.format_time(start_time)}"
-                f" - "
-                f"{self.format_time(end_time)}\n"
+                f"{location}"
                 f"Content:\n"
                 f"{text}\n"
             )

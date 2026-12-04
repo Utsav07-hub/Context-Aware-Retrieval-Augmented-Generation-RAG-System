@@ -2,6 +2,11 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# Keep Hugging Face downloads in the container's writable cache. Render's
+# filesystem is ephemeral unless a persistent disk is explicitly mounted.
+ENV HF_HOME=/tmp/huggingface
+ENV TRANSFORMERS_CACHE=/tmp/huggingface/transformers
+
 COPY requirements.txt .
 
 # Install CPU-only PyTorch

@@ -158,3 +158,57 @@ def test_index_video_duplicate_indexing_uses_stable_chunk_ids(tmp_path):
     assert first["indexed_chunk_ids"] == ["abc123:0", "abc123:1"]
     assert second["indexed_chunk_ids"] == ["abc123:0", "abc123:1"]
     assert store.vectorstore._collection.count() == 2
+
+
+def test_upload_retry_with_same_idempotency_key_reuses_source(tmp_path):
+    file_path = tmp_path / "notes.txt"
+    file_path.write_text("RAG embeddings retrieve context.", encoding="utf-8")
+    store = ChromaVectorStore(
+        embedding_function=FakeEmbeddings(),
+        persist_directory=str(tmp_path / "chroma"),
+        collection_name="upload_retry",
+    )
+    pipeline = IndexingPipeline(vector_store=store)
+
+    first = pipeline.index_file(file_path, idempotency_key="attempt-123")
+    retry = pipeline.index_file(file_path, idempotency_key="attempt-123")
+
+    assert retry["source_id"] == first["source_id"]
+    assert store.vectorstore._collection.count() == first["chunk_count"]
+
+
+def test_distinct_upload_keys_keep_source_isolation(tmp_path):
+    file_path = tmp_path / "notes.txt"
+    file_path.write_text("RAG embeddings retrieve context.", encoding="utf-8")
+    store = ChromaVectorStore(
+        embedding_function=FakeEmbeddings(),
+        persist_directory=str(tmp_path / "chroma"),
+        collection_name="distinct_uploads",
+    )
+    pipeline = IndexingPipeline(vector_store=store)
+
+    first = pipeline.index_file(file_path, idempotency_key="upload-one")
+    second = pipeline.index_file(file_path, idempotency_key="upload-two")
+
+    assert first["source_id"] != second["source_id"]
+    assert store.vectorstore._collection.count() == first["chunk_count"] + second["chunk_count"]
+    assert len(store.get_documents_by_source(first["source_id"])) == first["chunk_count"]
+    assert len(store.get_documents_by_source(second["source_id"])) == second["chunk_count"]
+
+
+def test_reused_upload_key_with_different_content_does_not_overwrite(tmp_path):
+    file_path = tmp_path / "notes.txt"
+    file_path.write_text("Original RAG text.", encoding="utf-8")
+    store = ChromaVectorStore(
+        embedding_function=FakeEmbeddings(),
+        persist_directory=str(tmp_path / "chroma"),
+        collection_name="reused_key_different_content",
+    )
+    pipeline = IndexingPipeline(vector_store=store)
+
+    original = pipeline.index_file(file_path, idempotency_key="reused-key")
+    file_path.write_text("Changed RAG text.", encoding="utf-8")
+    changed = pipeline.index_file(file_path, idempotency_key="reused-key")
+
+    assert original["source_id"] != changed["source_id"]
+    assert store.vectorstore._collection.count() == original["chunk_count"] + changed["chunk_count"]
